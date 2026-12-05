@@ -2,6 +2,7 @@ import { Facet } from '@codemirror/state';
 
 import type { RenderMarkupResult } from '../../contentScriptBridge/contentScriptMessages';
 import { logger } from '../../logger';
+import { LruMap } from '../shared/lruMap';
 import { textFragmentPreservingBr } from './domFragment';
 import { postProcessFragment } from './htmlPostProcessor';
 import { sanitizeToFragment } from './htmlSanitizer';
@@ -62,7 +63,7 @@ export const markdownRenderServiceFacet = Facet.define<MarkdownRenderService, Ma
  */
 class DefaultMarkdownRenderer implements MarkdownRenderService {
     /** Canonical fragments, never handed out directly. `cloneNode` copies are what callers get. */
-    private readonly renderCache = new Map<string, DocumentFragment>();
+    private readonly renderCache = new LruMap<string, DocumentFragment>(MAX_CACHE_SIZE);
     private readonly pendingRequests = new Map<string, { promise?: Promise<DocumentFragment> }>();
     private requestIdCounter = 0;
     private generation = 0;
@@ -70,17 +71,10 @@ class DefaultMarkdownRenderer implements MarkdownRenderService {
     constructor(private readonly renderMarkup: RenderMarkupFn) {}
 
     getCached(text: string): DocumentFragment | undefined {
+        // Reads refresh recency, so scrolling back through a document keeps the cells viewed
+        // most recently, which insertion-order eviction would drop first.
         const cached = this.renderCache.get(text);
-        if (cached === undefined) {
-            return undefined;
-        }
-
-        // Re-insert so eviction follows use rather than insertion. Scrolling back through a
-        // document revisits the cells viewed most recently, which are the ones insertion order
-        // evicts first.
-        this.renderCache.delete(text);
-        this.renderCache.set(text, cached);
-        return cloneFragment(cached);
+        return cached === undefined ? undefined : cloneFragment(cached);
     }
 
     clear(): void {
@@ -88,18 +82,6 @@ class DefaultMarkdownRenderer implements MarkdownRenderService {
         this.renderCache.clear();
         this.pendingRequests.clear();
         this.generation++;
-    }
-
-    private setCacheEntry(key: string, value: DocumentFragment): void {
-        if (this.renderCache.size >= MAX_CACHE_SIZE) {
-            // Delete the least recently used entry (Map maintains insertion order, and
-            // getCached() re-inserts on a hit)
-            const firstKey = this.renderCache.keys().next().value;
-            if (firstKey !== undefined) {
-                this.renderCache.delete(firstKey);
-            }
-        }
-        this.renderCache.set(key, value);
     }
 
     /**
@@ -143,7 +125,7 @@ class DefaultMarkdownRenderer implements MarkdownRenderService {
                     const fragment = sanitizeToFragment(result.html);
                     postProcessFragment(fragment);
                     if (this.generation === generation && this.pendingRequests.get(markdown) === pendingRequest) {
-                        this.setCacheEntry(markdown, fragment);
+                        this.renderCache.set(markdown, fragment);
                     }
                     return fragment;
                 }

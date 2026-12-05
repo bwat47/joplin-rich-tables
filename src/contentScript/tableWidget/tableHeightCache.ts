@@ -5,47 +5,11 @@
  * can stabilize scrolling when large block widgets are mounted/rebuilt.
  */
 
+import { LruMap } from '../shared/lruMap';
+
 /** Per-index capacity: each index holds up to this many tables. */
 // fallow-ignore-next-line test-only-export -- tests fill the cache to capacity
 export const MAX_ENTRIES = 200;
-
-/**
- * Bounded map with least-recently-used eviction.
- *
- * Insertion order is recency order: `get` and `set` both move a key to the end,
- * so the oldest key is always the first one `keys()` yields.
- */
-class LruMap<K, V> {
-    private readonly entries = new Map<K, V>();
-
-    constructor(private readonly maxEntries: number) {}
-
-    public get(key: K): V | undefined {
-        const value = this.entries.get(key);
-        if (value === undefined) {
-            return undefined;
-        }
-        // Refresh recency.
-        this.entries.delete(key);
-        this.entries.set(key, value);
-        return value;
-    }
-
-    public set(key: K, value: V): void {
-        // A key already present is being refreshed, not added, so it needs no eviction.
-        if (!this.entries.delete(key) && this.entries.size >= this.maxEntries) {
-            const oldest = this.entries.keys().next().value;
-            if (oldest !== undefined) {
-                this.entries.delete(oldest);
-            }
-        }
-        this.entries.set(key, value);
-    }
-
-    public clear(): void {
-        this.entries.clear();
-    }
-}
 
 class TableHeightCache {
     // Two independent indexes over the same measurements. Sharing one budget would
