@@ -8,6 +8,7 @@ import { getViewDocument, getViewWindow } from '../shared/domContext';
 import { CLASS_CELL_CONTENT } from '../shared/tableDomClasses';
 import { findCellForPos } from '../tableModel/markdownTableCellRanges';
 import type { TableContext } from '../tableModel/tableContext';
+import type { CellCoords } from '../tableModel/types';
 import {
     CLASS_TABLE_WIDGET,
     CLASS_TABLE_WIDGET_TABLE,
@@ -21,6 +22,11 @@ import {
 import { tableHeightCache } from './tableHeightCache';
 import { estimateTableHeight } from './tableHeightEstimation';
 import { resolveTableContextFromEventTarget } from './widgetTableContext';
+
+/** Coordinates and source text of one rendered table cell. */
+interface WidgetCellSpec extends CellCoords {
+    markdown: string;
+}
 
 /**
  * What a rendered widget root currently represents.
@@ -159,27 +165,16 @@ export class TableWidget extends WidgetType {
         table.className = CLASS_TABLE_WIDGET_TABLE;
         const headerCells = this.ctx.table.headerCells;
         const bodyRows = this.ctx.table.bodyRows;
-        const alignments = this.ctx.table.alignments;
 
         // Render header — skip synthetic cells that have no source range
         const thead = doc.createElement('thead');
         const headerRow = doc.createElement('tr');
         const headerCount = this.ctx.cellRanges.headers.length;
         for (let i = 0; i < headerCount; i++) {
-            const th = doc.createElement('th');
-            th.dataset[DATA_SECTION] = SECTION_HEADER;
-            th.dataset[DATA_ROW] = '0';
-            th.dataset[DATA_COL] = String(i);
-
             // The normalized model contains every cell that has a source range.
-            const content = headerCells[i]!;
-            this.renderCellContent(th, content, doc, renderer);
-
-            const align = alignments[i];
-            if (align) {
-                th.style.textAlign = align;
-            }
-            headerRow.appendChild(th);
+            headerRow.appendChild(
+                this.createCell(doc, renderer, { section: SECTION_HEADER, row: 0, col: i, markdown: headerCells[i]! })
+            );
         }
         thead.appendChild(headerRow);
         table.appendChild(thead);
@@ -192,19 +187,9 @@ export class TableWidget extends WidgetType {
             const tr = doc.createElement('tr');
             const colCount = ranges.length;
             for (let c = 0; c < colCount; c++) {
-                const td = doc.createElement('td');
-                td.dataset[DATA_SECTION] = SECTION_BODY;
-                td.dataset[DATA_ROW] = String(r);
-                td.dataset[DATA_COL] = String(c);
-
-                const content = row[c]!;
-                this.renderCellContent(td, content, doc, renderer);
-
-                const align = alignments[c];
-                if (align) {
-                    td.style.textAlign = align;
-                }
-                tr.appendChild(td);
+                tr.appendChild(
+                    this.createCell(doc, renderer, { section: SECTION_BODY, row: r, col: c, markdown: row[c]! })
+                );
             }
             tbody.appendChild(tr);
         }
@@ -236,6 +221,28 @@ export class TableWidget extends WidgetType {
         requestTableMeasurement(container);
 
         return container;
+    }
+
+    /**
+     * Create a header or body cell tagged with its table coordinates, aligned per its column.
+     */
+    private createCell(
+        doc: Document,
+        renderer: MarkdownRenderService,
+        { section, row, col, markdown }: WidgetCellSpec
+    ): HTMLTableCellElement {
+        const cell = doc.createElement(section === SECTION_HEADER ? 'th' : 'td');
+        cell.dataset[DATA_SECTION] = section;
+        cell.dataset[DATA_ROW] = String(row);
+        cell.dataset[DATA_COL] = String(col);
+
+        this.renderCellContent(cell, markdown, doc, renderer);
+
+        const align = this.ctx.table.alignments[col];
+        if (align) {
+            cell.style.textAlign = align;
+        }
+        return cell;
     }
 
     /**
