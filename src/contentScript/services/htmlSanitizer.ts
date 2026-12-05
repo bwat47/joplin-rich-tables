@@ -63,10 +63,11 @@ DOMPurify.addHook('afterSanitizeElements', (node) => {
  * Returns nodes rather than a string: DOMPurify has to parse the markup either way, so handing
  * back the tree it already built saves serializing it and parsing it again to display it. The
  * nodes belong to DOMPurify's own document until something appends them, which adopts them.
+ * Throws if DOMPurify cannot parse the input.
  */
 export function sanitizeToFragment(html: string): DocumentFragment {
     // ALLOW_UNKNOWN_PROTOCOLS is needed for renderMarkup's resource URLs and custom-scheme links; see above.
-    return DOMPurify.sanitize(html, {
+    const fragment = DOMPurify.sanitize(html, {
         RETURN_DOM_FRAGMENT: true,
         ALLOW_UNKNOWN_PROTOCOLS: true,
         ADD_TAGS: [IFRAME_TAG],
@@ -86,4 +87,9 @@ export function sanitizeToFragment(html: string): DocumentFragment {
         FORBID_TAGS: FORBIDDEN_TAGS,
         FORBID_ATTR: ['srcdoc'],
     });
+    if (!fragment) {
+        // DOMPurify returns null when it cannot parse the input; callers fall back to plain text.
+        throw new Error('DOMPurify could not sanitize rendered HTML');
+    }
+    return fragment;
 }
